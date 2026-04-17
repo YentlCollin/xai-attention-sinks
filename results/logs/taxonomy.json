@@ -1,0 +1,156 @@
+{
+  "gpt2": [
+    {
+      "token_id": 13,
+      "token": ".",
+      "count": 66
+    },
+    {
+      "token_id": 464,
+      "token": "The",
+      "count": 48
+    },
+    {
+      "token_id": 262,
+      "token": "\u0120the",
+      "count": 15
+    },
+    {
+      "token_id": 319,
+      "token": "\u0120on",
+      "count": 14
+    },
+    {
+      "token_id": 818,
+      "token": "In",
+      "count": 12
+    },
+    {
+      "token_id": 21968,
+      "token": "Large",
+      "count": 12
+    },
+    {
+      "token_id": 5756,
+      "token": "Let",
+      "count": 12
+    },
+    {
+      "token_id": 7554,
+      "token": "John",
+      "count": 12
+    },
+    {
+      "token_id": 7454,
+      "token": "Once",
+      "count": 12
+    },
+    {
+      "token_id": 40,
+      "token": "I",
+      "count": 12
+    },
+    {
+      "token_id": 26959,
+      "token": "Science",
+      "count": 12
+    },
+    {
+      "token_id": 16594,
+      "token": "Write",
+      "count": 12
+    },
+    {
+      "token_id": 284,
+      "token": "\u0120to",
+      "count": 8
+    },
+    {
+      "token_id": 290,
+      "token": "\u0120and",
+      "count": 6
+    },
+    {
+      "token_id": 4136,
+      "token": "\u0120spot",
+      "count": 6
+    }
+  ],
+  "distilgpt2": [
+    {
+      "token_id": 13,
+      "token": ".",
+      "count": 39
+    },
+    {
+      "token_id": 464,
+      "token": "The",
+      "count": 24
+    },
+    {
+      "token_id": 262,
+      "token": "\u0120the",
+      "count": 8
+    },
+    {
+      "token_id": 818,
+      "token": "In",
+      "count": 6
+    },
+    {
+      "token_id": 21968,
+      "token": "Large",
+      "count": 6
+    },
+    {
+      "token_id": 5756,
+      "token": "Let",
+      "count": 6
+    },
+    {
+      "token_id": 7554,
+      "token": "John",
+      "count": 6
+    },
+    {
+      "token_id": 7454,
+      "token": "Once",
+      "count": 6
+    },
+    {
+      "token_id": 40,
+      "token": "I",
+      "count": 6
+    },
+    {
+      "token_id": 319,
+      "token": "\u0120on",
+      "count": 6
+    },
+    {
+      "token_id": 26959,
+      "token": "Science",
+      "count": 6
+    },
+    {
+      "token_id": 16594,
+      "token": "Write",
+      "count": 6
+    },
+    {
+      "token_id": 866,
+      "token": "\u0120down",
+      "count": 4
+    },
+    {
+      "token_id": 2068,
+      "token": "\u0120quick",
+      "count": 3
+    },
+    {
+      "token_id": 30,
+      "token": "?",
+      "count": 3
+    }
+  ]
+}

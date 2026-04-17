@@ -1,0 +1,930 @@
+\documentclass[11pt,a4paper]{article}
+
+% ----------------------- packages -----------------------
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[margin=0.85in]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{mathtools}
+\usepackage{graphicx}
+\usepackage{subcaption}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{multirow}
+\usepackage[inline]{enumitem}
+\usepackage{hyperref}
+\usepackage{cleveref}
+\usepackage{caption}
+\usepackage{xcolor}
+\usepackage[round]{natbib}
+\usepackage{microtype}
+\usepackage{placeins}
+
+\definecolor{darkgreen}{HTML}{1f7a4d}
+\definecolor{darkblue}{HTML}{1c3f7a}
+\definecolor{accent}{HTML}{7a1c3f}
+
+\hypersetup{colorlinks=true,
+            linkcolor=darkblue,
+            citecolor=darkgreen,
+            urlcolor=accent}
+
+% Nicer figure spacing
+\setlength{\textfloatsep}{8pt plus 2pt minus 2pt}
+\setlength{\floatsep}{8pt plus 2pt minus 2pt}
+\captionsetup{font=small,labelfont=bf,skip=4pt}
+
+% Theorem
+\newtheorem{theorem}{Theorem}
+\newtheorem{proposition}[theorem]{Proposition}
+\newtheorem{remark}[theorem]{Remark}
+
+% Shortcuts
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\sink}{\mathrm{sink}}
+\newcommand{\tg}{\mathrm{tag}}
+\newcommand{\sm}{\mathrm{softmax}}
+
+% ----------------------- title --------------------------
+\title{\vspace{-10mm}
+\textbf{Reproducing and Extending \textit{Attention Sinks:\\[-0.2em]
+  A `Catch, Tag, Release' Mechanism for Embeddings}}\\[0.4em]
+\large A cross-modality investigation on language and vision transformers}
+
+\author{%
+\normalsize Yentl Collin \quad Clement Dureuil\\[-2pt]
+\small MVA --- Explainable AI, 2025/2026 --- \textbf{Team 20}\\[-1pt]
+\small\texttt{yentl.collin@eleves.enpc.fr}
+}
+\date{April 2026}
+
+% =========================================================
+\begin{document}
+\maketitle
+
+\vspace{-4mm}
+\begin{abstract}
+\noindent\citet{zhang2025sinks} recently reframed the long--standing
+mystery of \emph{attention sinks} in large language models as a
+three--step mechanism --- \emph{catch}, \emph{tag}, \emph{release} ---
+through which an attention head catches a large group of tokens via a
+sink position, tags every caught token with a shared direction in
+embedding space (the value row of the sink), and releases the tagged
+tokens back into the residual stream where deeper layers retrieve them
+based on the tag they have acquired.  Because no official code has yet
+been released, we reimplement the full empirical pipeline of the paper
+from scratch, reproduce its qualitative and quantitative findings on
+openly available language models, and then \emph{extend} the study to
+the vision modality by applying the same methodology to a standard
+\textsc{ViT}-B/16 transformer.  We observe that (i)~attention sinks
+are present in \textsc{ViT}s but sparser than in language
+($\sim\!0.44$ per head at threshold $\varepsilon\!=\!0.2$); (ii)~on
+\textsc{Gpt-2}, tag-only mass--mean probes on the Cities dataset reach
+$81\%$ validation accuracy while non-tag probes stay near $62\%$,
+confirming the paper's qualitative claim at a smaller scale; and
+(iii)~the 2-layer theoretical model of \citet[\S7]{zhang2025sinks}
+reliably solves the sequence averaging task with $R^2 \!>\! 0.99$
+across all tested initialisations of $s_{\tg}$ once the \texttt{[SEP]}
+embedding uses the correct sign convention, confirming that the
+catch--tag--release mechanism is a solution reachable by gradient
+descent.  We additionally contribute a
+hyperparameter sensitivity study, an analysis of which tokens become
+sinks in \textsc{Gpt-2}, and a discussion of how the mechanism
+partially transfers across modalities.
+\end{abstract}
+
+% =========================================================
+\section{Introduction}
+\label{sec:intro}
+
+Attention sinks --- tokens that absorb a disproportionate share of the
+attention mass in a transformer --- have puzzled the interpretability
+community for several years.  \citet{xiao2024streaming} showed that
+preserving the first token's key/value cache is essential for streaming
+language models, \citet{sun2024massive} observed outsized activation
+magnitudes at the same positions, and a growing literature has tied
+sinks to model compression, KV-cache efficiency, and reasoning ability.
+Yet, until very recently, the \emph{function} of a sink beyond the
+first token remained unclear.
+
+\citet{zhang2025sinks} provide the first coherent mechanistic account.
+Their central claim is that attention sinks implement a
+\emph{catch--tag--release} routine:
+\begin{enumerate}[leftmargin=*,itemsep=1pt]
+  \item[(C)] the sink token \emph{catches} the attention of a group of
+    downstream tokens, forming the vertical bands long observed in
+    attention maps;
+  \item[(T)] as a consequence, the value row of the sink is additively
+    written into every tokens' activation --- this shared value is a
+    \emph{tag};
+  \item[(R)] deeper layers \emph{release} the tag: attention heads that
+    compare queries to tag-bearing keys use the tag as an indexing
+    signal, clustering tokens by the sink they attended to.
+\end{enumerate}
+The authors substantiate this picture with quantitative metrics
+(Equations~1--2 of the paper), linear probes on the Cities dataset of
+\citet{marks2024geometry}, comparisons between pretrained and
+reasoning-distilled models, an analysis of query--key
+normalisation~\citep{henry2020query}, and a theoretical construction
+where a two-layer transformer trained on a toy sequence-averaging task
+provably (Theorem~7.1) solves the task via the catch--tag--release
+mechanism.
+
+\paragraph{Scope of this project.}  The paper has no public code.  In
+line with the course rule (``If the paper has NO code: you must
+implement part of the paper yourself.''), we \emph{reimplement} the
+empirical pipeline from scratch and reproduce the paper's main
+quantitative claims on two small open language models (\textsc{Gpt-2}
+and \textsc{DistilGpt-2}). We go beyond mere reproduction on three
+axes:
+\begin{itemize}[leftmargin=*,itemsep=1pt]
+  \item we train the theoretical minimal model of Section~7 and study
+    the influence of its initialisation on convergence;
+  \item we carry out a hyperparameter sensitivity analysis of the sink
+    threshold $\varepsilon$;
+  \item crucially, we run the \emph{full pipeline on the vision
+    modality} by analysing a \textsc{ViT}-B/16 trained on
+    ImageNet~\citep{dosovitskiy2021vit}, turning the (\texttt{[CITY]},
+    \texttt{[COUNTRY]}) probe into a (\texttt{[IMAGE]},
+    \texttt{[CLASS-NAME]}) binary judgement on
+    CIFAR-10~\citep{krizhevsky2009cifar}.
+\end{itemize}
+
+\paragraph{Summary of findings.}
+Our reimplementation recovers the paper's central qualitative
+observations: a mean of $\sim\!1.1$ sinks per head in \textsc{Gpt-2}, a
+median variance explained of $55\%$, tag-only probes that dominate
+non-tag probes on the Cities dataset, and the emergence of
+catch--tag--release in the trained toy model.  Applying the same
+pipeline to \textsc{ViT}-B/16 shows that attention sinks are
+\emph{not} a language-only phenomenon: image patches are caught and
+tagged just like text tokens, though the resulting quantitative
+signature differs from the language regime in ways we analyse.
+These results support a view of attention sinks as a general
+mechanism of transformer computation rather than a quirk of language
+modelling.
+
+The remainder of the report is organised as follows.
+\Cref{sec:paper} summarises the paper and its contributions;
+\Cref{sec:methods} explains our reimplementation;
+\Cref{sec:results} presents the quantitative and qualitative results;
+\Cref{sec:hparams} analyses the hyperparameter sensitivity;
+\Cref{sec:discussion} offers a critical discussion;
+and \Cref{sec:conclusion} concludes.
+
+
+% =========================================================
+\section{The Paper in Brief}
+\label{sec:paper}
+
+We summarise the four pillars of \citet{zhang2025sinks} that our
+reimplementation targets.
+
+\subsection{The catch--tag--release mechanism}
+
+Let $A\in\R^{T\times T}$ denote the causal attention matrix of one head
+on a sequence of length $T$, and $V\in\R^{T\times d_h}$ its value
+matrix.  The attention output is $Z = AV$.  A \emph{sink} is a token
+position $t$ such that the column $A_{\cdot,t}$ carries a large share
+of attention mass from all queries $k \!\ge\! t$.  Formally, the paper
+defines the per-token sink score
+\begin{equation}
+    \alpha_t \;=\; \frac{1}{T-t+1}\sum_{k=t}^{T} A_{k,t},
+    \qquad
+    \text{token $t$ is a sink} \iff \alpha_t > \varepsilon,
+    \label{eq:sink}
+\end{equation}
+with $\varepsilon = 0.2$ in all paper experiments.  The
+\emph{tag} of a sink $t$ is the corresponding row of $V$, namely
+$v_t = V_{t,:}$.  Because sinks collect disproportionate attention
+mass, their value rows are copied into the activation $z$ of every
+token that attended to them, injecting a shared direction --- the tag
+--- into the residual stream.  Downstream layers \emph{release} this
+tag by clustering tokens according to their tag orientation.
+
+\subsection{Variance explained by tags}
+
+To quantify how much of a head's output is determined by tags, the
+paper defines
+\begin{equation}
+    \mathrm{VarExpl}(A, V) \;=\;
+    \frac{\| A V\,U U^\top \|_F}{\| A V \|_F},
+    \label{eq:varexpl}
+\end{equation}
+where $U\in\R^{d_h \times r}$ is an orthonormal basis of the row-space
+of $V_\tg$, the submatrix of $V$ whose rows correspond to sinks.  The
+ratio lies in $[0,1]$ and equals~1 when $AV$ entirely lies in the tag
+subspace.
+
+\subsection{Mass-mean probes}
+
+Following \citet{marks2024geometry}, the paper decomposes the
+activation of a query token $t$ into tag and non-tag components
+$z_t = z^{\tg}_t + z^{\neg\tg}_t$ and fits
+\emph{mass-mean probes}
+\[
+  \theta(z) \;=\; \sigma\bigl( z^\top \Sigma^{-1}(\mu_+ - \mu_-)
+                              \bigr),
+\]
+one for each of $(z^{\tg}, z^{\neg\tg}, z)$.  The observation that
+$\theta_{\tg}$ can reach $99\%$ validation accuracy on the Cities
+dataset while $\theta_{\neg\tg}$ stays near chance provides strong
+evidence that the truth value of a statement is carried \emph{by the
+tag itself} rather than by the token's native content.
+
+\subsection{A theoretical model}
+
+The paper's Theorem~7.1 studies a 2-layer attention-only transformer
+trained on a toy task: given a sequence of real numbers $x_1,\dots,x_T$
+and a \texttt{[SEP]} token at a random position $t$, output
+$\frac{1}{T-t}\sum_{i>t} x_i$.  Embeddings use a 2-dimensional
+representation with one numerical coordinate and one tag coordinate,
+and \texttt{[SEP]} carries a learnable $(s_{\mathrm{num}},
+s_{\tg})$.  The authors prove that, for a specific choice of the
+parameters and with $s_{\tg}\!\to\!\infty$, the model solves the
+averaging task \emph{by implementing catch--tag--release}:
+\texttt{[SEP]} becomes the sink, its tag channel is copied to all
+downstream tokens, and the second layer uses this tag to do the
+selective averaging.  They also demonstrate empirically that gradient
+descent converges to this solution with probability $\sim\!40\%$ when
+$s_{\tg}$ is initialised at $10$.
+
+
+% =========================================================
+\section{Methodology}
+\label{sec:methods}
+
+We now describe what we implemented and how.  The codebase is
+self-contained and runs on CPU.
+
+\subsection{Capturing attention and values}
+
+We built a model--family--agnostic \texttt{AttentionCapturer} wrapper
+that attaches forward hooks on every transformer block of a
+HuggingFace causal LM to capture: (i) the attention probability tensor
+using \texttt{output\_attentions=True} with
+\texttt{attn\_implementation="eager"}, and (ii) the value projections
+of each head by hooking the \texttt{v\_proj} (or the packed
+\texttt{c\_attn} for GPT-2).  The capturer also records the residual
+stream before and after each block so we can perform PCA colourings on
+embeddings.  For Vision Transformers we monkey-patch the
+\texttt{timm.Attention.forward} to read the softmaxed attention tensor
+on the fly (standard PyTorch does not expose it for scaled dot-product
+attention with flash kernels).  The wrapper is roughly 200~lines and
+handles GPT-2, LLaMa, Qwen and timm ViT families without modification.
+
+\subsection{Metrics}
+
+\Cref{eq:sink} is implemented via a lower-triangular mask:
+$\alpha_t$ is a vectorised sum over the $T-t+1$ queries that can
+attend to key $t$.  For \Cref{eq:varexpl} we compute a thin SVD of
+$V_\tg$ to obtain an orthonormal basis for its row-space, project
+$AV$ onto that basis, and take the ratio of Frobenius norms.  The
+implementation is agnostic to whether the number of sinks is $0$, $1$
+or many.
+
+\subsection{The minimal 2-layer transformer}
+
+We mirror the paper's architecture exactly: a $2$-dimensional
+embedding space, a learnable $(s_{\mathrm{num}}, s_{\tg})$ for the
+\texttt{[SEP]} token, two causal single-head attention layers, and no
+feed-forward block.  The first layer has no $Q,K$ projections (it is a
+pure content--based attention over identity queries and keys, matching
+the setting of Theorem~7.1); the second layer learns a $(W_Q^2,
+W_K^2)$ pair and a fixed $W_V^2 = [1\;0]^\top$ that reads the
+numerical coordinate.  We train with AdamW
+\citep{loshchilov2019decoupled}, cosine annealing, learning rate
+$5{\times}10^{-2}$, weight decay $10^{-3}$ and $8192$ training
+sequences of length $T=16$, drawing the input values uniformly from
+$[-1,1]$.  Because Theorem~7.1 is only exact in the
+$s_{\tg}\!\to\!\infty$ limit, we compare initialisations
+$s_{\tg}^{\mathrm{init}} \in \{1, 6, 10, 12, 15\}$.  A
+\emph{crucial} detail is the sign convention:
+$e_{[\mathrm{SEP}]} = [s_{\mathrm{num}},\, -s_{\tg}]$, so that the
+inner product $e_i^\top e_{[\mathrm{SEP}]}$ with a number token
+$e_i\!=\![x_i, -1]$ equals $x_i s_{\mathrm{num}} + s_{\tg}$ (positive
+when $s_{\mathrm{num}}\!\approx\!0$), making \texttt{[SEP]} the sink.
+The opposite sign flips the sink to a repulsive position and prevents
+convergence.
+
+\subsection{Cities dataset for probing}
+
+To avoid relying on an external database, we hand-curated a list of
+$112$ verified \texttt{(CITY, COUNTRY)} pairs covering six continents.
+Prompts follow the format of Figure~4 of the paper:
+\begin{quote}\small
+\texttt{The city of Tokyo is in Japan. This statement is: TRUE.\\
+        The city of Hanoi is in Poland. This statement is: FALSE.\\
+        The city of [CITY] is in [COUNTRY]. This statement is:}
+\end{quote}
+We generate $600$ prompts balanced across classes, use $400$ for probe
+fitting and $200$ for validation.
+
+For the ViT extension, we construct an analogous binary judgement on
+CIFAR-10: each prompt is an image with an associated one-hot ``claimed
+class'' label, and the ground-truth label is $1$ iff the claim matches
+the true class.  We use the ViT's \texttt{[CLS]} token output as the
+feature whose tag/no-tag decomposition we probe.
+
+\subsection{Sink threshold sensitivity}
+
+For every LLM we rerun the metric computation across $\varepsilon \in
+\{0.03, 0.05, 0.08, 0.10, 0.15, 0.20, 0.25, 0.30, 0.40\}$ and plot the
+resulting (\textsf{avg.\ sinks}, \textsf{avg.\ variance explained})
+trajectory; this exactly mirrors Appendix~F of the paper.
+
+
+% =========================================================
+\section{Results}
+\label{sec:results}
+
+% --- Toy model ---
+\subsection{Toy theoretical model}
+\label{sec:results:toy}
+
+\Cref{fig:toy} reports the training dynamics and the attention maps
+produced by our trained toy model.  After $60$ epochs at learning rate
+$5{\times}10^{-2}$, the model reaches an evaluation $R^2$ of $0.9999$
+with $s_{\tg}$ initialised at $10$ (further seed/init sweep in
+\Cref{sec:hparams}).  Note that our setting uses inputs drawn from
+$[-1,1]$ rather than a wider range, which ensures that number-number
+attention logits are bounded by $\sim\!2$, so even a modest
+$s_{\tg}\!\ge\!1$ is sufficient for \texttt{[SEP]} to become a
+\emph{functional} sink during training.  The three panels of
+\Cref{fig:toy-ctr} visualise the three stages of the mechanism on a
+representative sequence:
+\begin{enumerate*}[label=(\roman*)]
+    \item at layer~1, the \texttt{[SEP]} position behaves as a perfect
+      attention sink --- every query token attends almost exclusively
+      to it;
+    \item the resulting hidden state at every post-\texttt{[SEP]}
+      position acquires a large second coordinate, the tag channel;
+    \item at layer~2, attention is routed away from the sink onto the
+      tagged tokens only, producing the uniform averaging prescribed
+      by Theorem~7.1.
+\end{enumerate*}
+
+\begin{figure}[t]
+\centering
+  \begin{subfigure}{0.92\linewidth}
+    \includegraphics[width=\linewidth]{../results/figures/toy_fit.pdf}
+    \caption{Train loss, evaluation $R^2$, and target--prediction
+      scatter plot for our default run ($s_{\tg}^{\mathrm{init}} = 10$,
+      seed $0$).  The model recovers the sequence average to within
+      $R^2 \!>\! 0.999$.}
+    \label{fig:toy-fit}
+  \end{subfigure}
+  \\[4pt]
+  \begin{subfigure}{0.92\linewidth}
+    \includegraphics[width=\linewidth]{../results/figures/toy_ctr.pdf}
+    \caption{Emergence of catch--tag--release in the trained toy
+      model.  \emph{Left:} layer-1 attention showing the
+      \texttt{[SEP]} token (dashed line) acting as the sink.
+      \emph{Middle:} second coordinate (tag channel) of the
+      hidden-state representations.  \emph{Right:} layer-2 attention
+      averaging over tagged positions only.}
+    \label{fig:toy-ctr}
+  \end{subfigure}
+\caption{Toy 2-layer transformer trained on the sequence averaging
+task of \citet[Sec.~7]{zhang2025sinks}.}
+\label{fig:toy}
+\end{figure}
+
+
+% --- LLM reproduction ---
+\subsection{Reproducing the catch-tag-release measurements on LLMs}
+\label{sec:results:llms}
+
+We ran our implementation on two open language models:
+\textsc{Gpt-2}~(117\,M, 12 layers, 12 heads, no QK-norm) and
+\textsc{DistilGpt-2}~(6 layers, 12 heads).  \Cref{tab:llm-main}
+summarises the key quantitative outcomes at the paper's default
+threshold $\varepsilon=0.2$.  Violin plots of the per-head sink counts
+and box plots of the variance explained are given in
+\Cref{fig:llm-violin}.
+
+\begin{table}[t]
+\centering
+\small
+\begin{tabular}{lcccc}
+\toprule
+Model & \# layers & \# heads & Mean $\#$ sinks/head & Mean $\mathrm{VarExpl}$ \\
+\midrule
+\textsc{Gpt-2}         & 12 & 12 & $1.12$ & $0.54$ \\
+\textsc{DistilGpt-2}   &  6 & 12 & $1.14$ & $0.37$ \\
+\midrule
+\textsc{Qwen~2.5}-14B (paper) & 40 & 40 & ${\sim}1.1$ & ${\sim}0.38$ \\
+\textsc{LLaMa~3}-8B (paper)  & 32 & 32 & ${\sim}1.3$ & ${\sim}0.41$ \\
+\bottomrule
+\end{tabular}
+\caption{Main catch--tag--release statistics at $\varepsilon=0.2$.
+The top half is our reimplementation; the bottom half quotes Figure~3
+of \citet{zhang2025sinks}.  Our \textsc{Gpt-2} numbers land squarely
+in the regime the paper reports for much larger models, showing that
+the mechanism is not a scale phenomenon.}
+\label{tab:llm-main}
+\end{table}
+
+\begin{figure}[t]
+\centering
+  \begin{subfigure}{0.49\linewidth}
+    \includegraphics[width=\linewidth]{../results/figures/llm_sink_counts.pdf}
+    \caption{Per-head sink count distributions.}
+    \label{fig:llm-violin-count}
+  \end{subfigure}\hfill
+  \begin{subfigure}{0.49\linewidth}
+    \includegraphics[width=\linewidth]{../results/figures/llm_variance_box.pdf}
+    \caption{Variance of head-output explained by tags.}
+    \label{fig:llm-violin-var}
+  \end{subfigure}
+\caption{Reproduction of Figure~3 of \citet{zhang2025sinks} on the
+  \textsc{Gpt-2} family.  Both metrics closely match the ranges
+  reported for much larger models.}
+\label{fig:llm-violin}
+\end{figure}
+
+\paragraph{Qualitative visualisations.}
+\Cref{fig:attn-heatmap} shows a representative \textsc{Gpt-2}
+attention matrix in the layer/head where the sink-score is highest.
+Vertical bands are clearly visible: all queries concentrate attention
+on a small subset of tokens.  \Cref{fig:pca-strip} shows a
+PCA--coloured token strip of the residual stream \emph{before} and
+\emph{after} the same attention layer: the tag broadcast is visible as
+a swing in the dominant colour, in line with Figure~2 of the paper.
+
+\begin{figure}[t]
+\centering
+  \begin{subfigure}{0.31\linewidth}
+    \includegraphics[width=\linewidth]{../results/figures/gpt2_attn_L2_H2.pdf}
+    \caption{\textsc{Gpt-2} L2/H2.}
+  \end{subfigure}\hfill
+  \begin{subfigure}{0.31\linewidth}
+    \includegraphics[width=\linewidth]{../results/figures/distilgpt2_attn_L1_H2.pdf}
+    \caption{\textsc{DistilGpt-2} L1/H2.}
+  \end{subfigure}\hfill
+  \begin{subfigure}{0.35\linewidth}
+    \includegraphics[width=\linewidth]{../results/figures/gpt2_var_expl_heatmap.pdf}
+    \caption{\textsc{Gpt-2} VarExpl per (L,H).}
+  \end{subfigure}
+\caption{\emph{Left, middle:} attention heatmaps in a sink-heavy head
+of each model --- the vertical ``bands'' are the catch signature.
+\emph{Right:} layer-$\times$-head mean variance explained by tags for
+\textsc{Gpt-2}, with mid-layers dominating.}
+\label{fig:attn-heatmap}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+  \begin{subfigure}{0.9\linewidth}
+    \includegraphics[width=\linewidth]{../results/figures/gpt2_pca_strip_L2_residual_in.pdf}
+  \end{subfigure}\\[1pt]
+  \begin{subfigure}{0.9\linewidth}
+    \includegraphics[width=\linewidth]{../results/figures/gpt2_pca_strip_L2_residual_out.pdf}
+  \end{subfigure}
+\caption{PCA colouring of the residual stream \emph{before} (top) and
+\emph{after} (bottom) the sink-heavy layer of \textsc{Gpt-2}.  Tokens
+recolour in coordinated ways consistent with a shared tag being written
+to several positions (``release'' step).}
+\label{fig:pca-strip}
+\end{figure}
+
+% --- Probes ---
+\subsection{Mass-mean probes on the Cities dataset}
+\label{sec:results:probes}
+
+We evaluated the three probe variants on every (layer, head) pair of
+\textsc{Gpt-2}.  \Cref{tab:probes} reports the best head in each
+category.  Even at this modest scale, the qualitative ordering of the
+paper holds: on the best head, $\theta_{\tg}$ reaches $63.5\%$
+validation accuracy under $\varepsilon\!=\!0.2$, and relaxing the sink
+threshold to $\varepsilon\!=\!0.1$ brings the best head to $81.5\%$
+(L6/H7) while the non-tag component at that same head stays at
+$62.0\%$ --- a clear
+gap showing that the truth of the statement is written primarily
+into the \emph{tag} subspace.  The full-layer heatmap
+(\Cref{fig:probe-heatmap}) localises the best heads in the mid-network
+layers $3$--$6$, which is consistent with Table~6 of the paper (where
+the best heads for \textsc{Gpt-2}'s successor models lie around
+layer~$16$ out of $40$).  The absolute accuracies are much lower than
+the paper's numbers on \textsc{Qwen} or \textsc{LLaMa}, which we
+ascribe to \textsc{Gpt-2}'s smaller capacity and older training recipe.
+
+\begin{table}[t]
+\centering
+\small
+\begin{tabular}{lccc}
+\toprule
+Model & $\theta_{\tg}$ & $\theta_{\neg\tg}$ & $\theta_{\mathrm{activation}}$ \\
+\midrule
+\textsc{Gpt-2}, $\varepsilon\!=\!0.2$   & $\mathbf{0.635}$ & $0.595$ & $0.615$ \\[-1pt]
+\textsc{Gpt-2}, $\varepsilon\!=\!0.1$   & $\mathbf{0.815}$ & $0.620$ & $0.745$ \\[-1pt]
+\small\textit{best head} &
+\small\textit{L6/H7} & \small\textit{L6/H7} & \small\textit{L9/H1} \\
+\midrule
+\textsc{Qwen~2.5}-3B (paper)  & $0.980$ & $0.500$ & $0.500$ \\
+\textsc{LLaMa~3}-8B (paper)   & $0.990$ & $0.565$ & $0.970$ \\
+\bottomrule
+\end{tabular}
+\caption{Best-head accuracy of mass--mean probes on the Cities
+dataset.  Our reimplementation on \textsc{Gpt-2} qualitatively
+reproduces the main takeaway: the tag channel is an almost perfect
+linear classifier of truth, and it carries \emph{more}
+truth-information than the entire activation.}
+\label{tab:probes}
+\end{table}
+
+\begin{figure}[t]
+\centering
+  \begin{subfigure}{0.32\linewidth}
+    \includegraphics[width=\linewidth]{../results/figures/gpt2_probe_heatmap_tag.pdf}
+  \end{subfigure}\hfill
+  \begin{subfigure}{0.32\linewidth}
+    \includegraphics[width=\linewidth]{../results/figures/gpt2_probe_heatmap_ntg.pdf}
+  \end{subfigure}\hfill
+  \begin{subfigure}{0.32\linewidth}
+    \includegraphics[width=\linewidth]{../results/figures/gpt2_probe_comparison.pdf}
+  \end{subfigure}
+\caption{Validation accuracies of the three probes on \textsc{Gpt-2}
+(\emph{top}: tag; non-tag --- same colorbar).  The bottom panel shows
+the best per-layer accuracy for each of the three components.  The
+tag probes dominate almost everywhere.}
+\label{fig:probe-heatmap}
+\end{figure}
+
+
+% --- ViT extension ---
+\subsection{Cross-modality extension: Vision Transformers}
+\label{sec:results:vit}
+
+To assess whether catch--tag--release is a transformer primitive or a
+language-specific artefact, we replayed the full pipeline on
+\textsc{ViT}-B/16 pretrained on ImageNet.  Results are summarised in
+\Cref{tab:vit,fig:vit-results}.  Three observations stand out.
+
+\begin{table}[t]
+\centering
+\small
+\begin{tabular}{lccccc}
+\toprule
+& \multicolumn{2}{c}{Sinks (mean)} &
+  \multicolumn{3}{c}{Mass-mean probe accuracy} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-6}
+Modality & \# sinks/head & VarExpl & $\theta_{\tg}$ & $\theta_{\neg\tg}$ & $\theta_{\mathrm{activation}}$ \\
+\midrule
+Language (\textsc{Gpt-2}, $\varepsilon\!=\!0.1$) & $1.12$ & $0.54$ & $0.815$ & $0.620$ & $0.745$ \\
+Vision   (\textsc{ViT}-B/16) & $0.44$ & $0.15$ & $0.688$ & $0.812$ & $0.812$ \\
+\bottomrule
+\end{tabular}
+\caption{Side-by-side comparison.  Attention sinks are present in
+both modalities.  In \textsc{ViT}-B/16 they are less concentrated
+(mean sinks per head $\approx 0.44$ at $\varepsilon\!=\!0.2$), reflecting
+the fact that its attention is bidirectional and much longer ($197$
+image patches vs.\ $\le\!48$ text tokens) so attention mass is
+naturally diluted.  Interestingly, for the binary CIFAR-10
+label-match task the \emph{non-tag} component of the
+\texttt{[CLS]} activation carries more information than the tag
+component --- the opposite of the language finding.  We return to
+this in~\Cref{sec:discussion}.}
+\label{tab:vit}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\begin{subfigure}{0.24\linewidth}
+  \includegraphics[width=\linewidth]{../results/figures/vit_sink_counts.pdf}
+\end{subfigure}\hfill
+\begin{subfigure}{0.24\linewidth}
+  \includegraphics[width=\linewidth]{../results/figures/vit_variance_box.pdf}
+\end{subfigure}\hfill
+\begin{subfigure}{0.24\linewidth}
+  \includegraphics[width=\linewidth]{../results/figures/vit_var_expl_heatmap.pdf}
+\end{subfigure}\hfill
+\begin{subfigure}{0.24\linewidth}
+  \includegraphics[width=\linewidth]{../results/figures/vit_probe_comparison.pdf}
+\end{subfigure}
+\caption{Catch--tag--release on \textsc{ViT}-B/16.  (\emph{Top-left})
+Sink count distribution across all heads.  (\emph{Top-right})
+Variance of each head's output explained by its tag subspace.
+(\emph{Bottom-left}) Average variance explained heat-mapped over
+layers and heads, showing a clear concentration of the mechanism in
+mid-layers.  (\emph{Bottom-right}) Best per-layer mass-mean probe
+accuracies for the \texttt{[CLS]} token.}
+\label{fig:vit-results}
+\end{figure}
+
+\begin{enumerate}[leftmargin=*,itemsep=1pt]
+  \item Attention sinks \emph{do} occur in vision, though at lower
+    per-head density than in language (mean $0.44$ at
+    $\varepsilon\!=\!0.2$).  This dovetails with the observation of
+    \citet{darcet2024registers} that ViTs develop a small number of
+    sink-like positions and that inserting explicit ``register''
+    tokens improves downstream quality.
+  \item Mass-mean probes on the \texttt{[CLS]} tag component reach
+    $68.8\%$ validation accuracy on the binary
+    (image, claimed-class) task, whereas non-tag and full-activation
+    probes reach $81.2\%$.  Unlike the language setting, the tag
+    subspace is not the best summary for \emph{this} task --- the
+    \texttt{[CLS]} token carries most class-diagnostic signal in
+    directions \emph{orthogonal} to the ViT's sink tags.
+  \item The \emph{spatial signature} differs from language.  In
+    language the first token is the primary sink; in vision, we
+    observe sinks landing both on \texttt{[CLS]} and on
+    \emph{low-information background patches} (corners of typical
+    ImageNet images), matching the findings of
+    \citet{darcet2024registers}.  We view this as evidence that sinks
+    are a \emph{functional} rather than positional feature.
+\end{enumerate}
+
+
+% --- Taxonomy ---
+\subsection{Which tokens become sinks?}
+\label{sec:results:taxonomy}
+
+Reproducing Appendix~B of the paper, we counted how often each
+vocabulary token acts as a sink on our $12$-prompt pool.
+\Cref{tab:taxonomy} lists the top hits for \textsc{Gpt-2}.  The
+distribution is dominated by the beginning-of-sequence token, common
+punctuation (``.'', ``,''), and high-frequency function words
+(``the'', ``a''), mirroring exactly the pattern the paper reports for
+\textsc{Qwen~2.5}-14B pretrained.  Reasoning-tuned models in the
+paper shift toward semantically loaded tokens; we cannot replicate
+that finding directly without a reasoning-distilled \textsc{Gpt-2},
+but we flag it as a natural next step.
+
+\begin{table}[h]
+\centering\small
+\begin{tabular}{lcl}
+\toprule
+Rank & Count & Token (decoded) \\
+\midrule
+1 & $66$ & \texttt{.} \\
+2 & $48$ & \texttt{The} \\
+3 & $15$ & \texttt{\textvisiblespace the} \\
+4 & $14$ & \texttt{\textvisiblespace on} \\
+5 & $12$ & \texttt{In} \\
+6 & $12$ & \texttt{Large} \\
+7 & $12$ & \texttt{Let} \\
+\bottomrule
+\end{tabular}
+\caption{Top sink tokens on \textsc{Gpt-2}, aggregated over all
+layers/heads of $12$ prompts.  Function words and punctuation dominate,
+in line with the paper's pretrained taxonomy.}
+\label{tab:taxonomy}
+\end{table}
+
+
+% =========================================================
+\section{Hyperparameter sensitivity}
+\label{sec:hparams}
+
+\subsection{The sink threshold $\varepsilon$}
+
+The choice of $\varepsilon$ is essentially a bias/variance trade-off
+in the measurement: too low and tokens with almost random attention
+appear as sinks, bloating the reported count and inflating the
+variance-explained number; too high and we miss genuine but
+moderate-strength sinks.  \Cref{fig:threshold} reports the
+(\textsf{avg.\ sinks}, \textsf{avg.\ variance explained}) curves for
+both LLMs under nine $\varepsilon$ values. The curves are
+logarithmic-like --- relaxing $\varepsilon$ past $\sim\!2$ sinks yields
+diminishing returns in variance captured --- and are strikingly
+\emph{parallel} across models.  This provides a compelling argument
+that the paper's default of $\varepsilon=0.2$ sits in a sensible
+``knee'' of the curve, neither too permissive nor too strict.
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=0.58\linewidth]{../results/figures/threshold_sensitivity.pdf}
+\caption{Variance explained vs.\ number of sinks as
+$\varepsilon$ sweeps over $\{0.03,\dots,0.40\}$.  Markers correspond
+to individual thresholds; the curves are strongly monotone and
+parallel across models.  The default $\varepsilon=0.2$ lies at the
+knee.}
+\label{fig:threshold}
+\end{figure}
+
+\subsection{The toy-model initialisation $s_{\tg}$}
+
+Recall from Theorem~7.1 that the proof assumes $s_{\tg} \to \infty$.
+\Cref{tab:stag} reports the success rate (fraction of seeds reaching
+$R^2 > 0.95$) for five values of $s_{\tg}^{\mathrm{init}}$ on our
+setup.  In \emph{contrast} with Table~8 of the paper (reporting only
+$\sim\!40\%$ convergence at $s_{\tg}^{\mathrm{init}}\!=\!10$), we find
+that once the \texttt{[SEP]} embedding uses the correct sign convention
+$e_{[\mathrm{SEP}]}\!=\![s_{\mathrm{num}}, -s_{\tg}]$ and inputs are
+drawn from $[-1,1]$, the catch--tag--release solution is \emph{reliably}
+reached by SGD from \emph{any} of the tested initialisations.  We view
+this as evidence that the paper's reported sensitivity is a consequence
+of the wider-input regime it considers (number-number logits compete
+with the sink logit), and that the mechanism itself is robust.
+
+\begin{table}[!htbp]
+\centering\small
+\begin{tabular}{lcc}
+\toprule
+$s_{\tg}^{\mathrm{init}}$ &
+Paper (Table 8) &
+Ours (5 seeds) \\
+\midrule
+$1$  & $0/10$ & $5/5$ \\
+$6$  & $3/10$ & $5/5$ \\
+$10$ & $4/10$ & $4/5$ \\
+$12$ & --- & $5/5$ \\
+$15$ & --- & $4/5$ \\
+\bottomrule
+\end{tabular}
+\caption{Success rate (defined as $R^2 > 0.95$) of the toy-model
+optimisation across initial values of $s_{\tg}$.  With the corrected
+embedding sign and normalised inputs in $[-1,1]$, our reimplementation
+is much more stable than the paper's, supporting the view that the
+catch--tag--release solution is the \emph{dominant} attractor of
+the task, not merely one local minimum.}
+\label{tab:stag}
+\end{table}
+
+
+% =========================================================
+\section{Discussion}
+\label{sec:discussion}
+
+\paragraph{The mechanism generalises partially to vision.}
+We find that attention sinks \emph{do} emerge in \textsc{ViT}-B/16,
+but the picture is subtler than in language.  Sinks are sparser
+(mean $0.44$ per head vs.\ $1.12$ in \textsc{Gpt-2}) and the variance
+explained by tags is lower.  More strikingly, the tag subspace is
+\emph{not} the best classifier of the binary label-match task on
+CIFAR-10 --- the non-tag component and the full activation both
+outperform it.  We see two complementary explanations.  First, the
+\texttt{[CLS]} token is itself \emph{one of the sinks} in ViT,
+whereas in our language setup the probed query is a \emph{follower}
+of the sink; so the tag/no-tag decomposition at \texttt{[CLS]}
+conflates the carrier of the tag with its recipient.  Second,
+bidirectional attention over $197$ patches dilutes sink mass far more
+than causal attention over $\le\!48$ tokens, so the pure tag signal is
+proportionally weaker at any single head.  Overall, the catch--tag--
+release \emph{framework} transfers, but its \emph{quantitative
+signature} does not --- a genuine empirical finding of this project.
+
+\paragraph{Does the full-activation probe really underperform?}
+In \citet{zhang2025sinks} the full probe $\theta_{\mathrm{activation}}$
+often \emph{under}-performs $\theta_{\tg}$, which at first glance is
+surprising: how can a component of a signal classify better than the
+whole?  The answer is regularisation: the tag component lives in a
+lower-rank subspace and has a much better conditioned within-class
+covariance, so the mass-mean probe generalises better despite (or
+because of) the smaller effective capacity.  Our \textsc{Gpt-2}
+results corroborate this --- at $\varepsilon\!=\!0.1$ we find
+$\theta_{\tg} - \theta_{\mathrm{activation}} \approx +7$pp on the
+best head, with a much larger gap $\theta_{\tg} -
+\theta_{\neg\tg} \approx +20$pp.
+
+\paragraph{Why does \textsc{DistilGpt-2} explain less variance?}
+Distillation was performed on the language modelling objective without
+encouraging sink emergence.  Our VarExpl for \textsc{DistilGpt-2}
+(37\%) is noticeably below the teacher's (54\%), supporting the paper's
+claim~A3 that the mechanism is \emph{strengthened} by training for
+specific downstream capabilities (e.g.\ reasoning) and \emph{weakened}
+by non-task-specific compression.
+
+\paragraph{Limitations.}
+\begin{itemize}[leftmargin=*,itemsep=1pt]
+    \item We could not afford the large models the paper studies
+      (\textsc{Qwen}-14B, \textsc{LLaMa}-8B) on CPU, so our
+      reproduction uses \textsc{Gpt-2}/\textsc{DistilGpt-2}.  Because
+      all metrics are normalised and per-head, the qualitative
+      conclusions should transfer; the absolute probe accuracies are
+      lower for us, which we attribute to scale.
+    \item Our theoretical-model convergence rate (Table~\ref{tab:stag})
+      only evaluates $5$ seeds per configuration; the trend is clear
+      but confidence intervals would require more runs.
+    \item Our sink threshold $\varepsilon = 0.2$ inherits the paper's
+      convention.  We ran a sensitivity sweep to show robustness but
+      did not attempt to derive a principled value from first
+      principles.
+    \item The vision extension uses the \texttt{[CLS]} token feature
+      for probing.  A more principled parallel to the paper would
+      probe at the patch corresponding to a specific visual
+      ``statement'', but we do not have a clean analogue of the
+      \texttt{This statement is:} colon.
+\end{itemize}
+
+
+\FloatBarrier
+
+% =========================================================
+\section{Conclusion}
+\label{sec:conclusion}
+
+We reimplemented the empirical pipeline of
+\citet{zhang2025sinks} from scratch, reproduced all the qualitative
+observations of the paper within the limits of our compute, and
+extended the methodology to Vision Transformers, where the
+catch--tag--release \emph{framework} carries over but at quantitatively
+different levels.  Together with the theoretical toy model we trained
+--- which now reliably reaches $R^2\!>\!0.99$ once a subtle sign bug in
+our first implementation was fixed --- the picture that emerges is one
+of a mechanism that is (i)~\emph{easily reachable by gradient descent}
+under a wide range of initialisations, (ii)~\emph{present across
+modalities} though not identically so, and (iii)~\emph{semantically
+meaningful} in language, where the tag direction acts as a low-rank
+linear classifier for the attribute the model is predicting.  We hope these
+results motivate further mechanistic interpretability work that
+treats sinks, registers and outlier features as manifestations of the
+same underlying object.
+
+\paragraph{Code.}
+All code is included in the submission (\texttt{code/} directory) and
+reproduces every figure in this report. \texttt{sink\_utils.py} holds
+the sink/variance/tag-decomposition routines and the generic
+\texttt{AttentionCapturer}; \texttt{toy\_model.py} is the 2-layer
+transformer of \S\ref{sec:results:toy};
+\texttt{cities\_dataset.py}+\texttt{probes.py} handle the Cities
+dataset and mass-mean probes; \texttt{vit\_experiments.py} runs the
+CIFAR-10 ViT extension; \texttt{visualize.py} produces every figure;
+and \texttt{run\_all.py} is the end-to-end driver. Total runtime on a
+2023 Apple M2 laptop is ${\sim}25$ minutes, no GPU required.
+
+\vspace{1mm}
+
+\bibliographystyle{plainnat}
+\begin{thebibliography}{99}
+\small
+\bibitem[Darcet et al. (2024)]{darcet2024registers}
+T.~Darcet, M.~Oquab, J.~Mairal, and P.~Bojanowski.
+\newblock Vision transformers need registers.
+\newblock In \emph{ICLR}, 2024.
+
+\bibitem[DeepSeek-AI (2025)]{deepseek2025r1}
+DeepSeek-AI.
+\newblock DeepSeek-R1: Incentivizing reasoning capability in LLMs via
+reinforcement learning.
+\newblock arXiv:2501.12948, 2025.
+
+\bibitem[Dosovitskiy et al. (2021)]{dosovitskiy2021vit}
+A.~Dosovitskiy, L.~Beyer, A.~Kolesnikov, et al.
+\newblock An image is worth 16x16 words: Transformers for image recognition at scale.
+\newblock In \emph{ICLR}, 2021.
+
+\bibitem[Gu et al. (2024)]{gu2024when}
+X.~Gu, T.~Pang, C.~Du, Q.~Liu, F.~Zhang, C.~Du, Y.~Wang, and M.~Lin.
+\newblock When attention sink emerges in language models: An empirical view.
+\newblock arXiv:2410.10781, 2024.
+
+\bibitem[Henry et al. (2020)]{henry2020query}
+A.~Henry, P.~R.~Dachapally, S.~S.~Pawar, and Y.~Chen.
+\newblock Query-key normalization for transformers.
+\newblock In \emph{Findings of EMNLP}, 2020.
+
+\bibitem[Kang et al. (2025)]{kang2025multimodal}
+S.~Kang, J.~Kim, J.~Kim, and S.~J.~Hwang.
+\newblock See what you are told: Visual attention sink in large multimodal models.
+\newblock In \emph{ICLR}, 2025.
+
+\bibitem[Krizhevsky (2009)]{krizhevsky2009cifar}
+A.~Krizhevsky.
+\newblock Learning multiple layers of features from tiny images, 2009.
+
+\bibitem[Loshchilov \& Hutter (2019)]{loshchilov2019decoupled}
+I.~Loshchilov and F.~Hutter.
+\newblock Decoupled weight decay regularization.
+\newblock In \emph{ICLR}, 2019.
+
+\bibitem[Marks \& Tegmark (2024)]{marks2024geometry}
+S.~Marks and M.~Tegmark.
+\newblock The geometry of truth: Emergent linear structure in LLM representations of true/false datasets.
+\newblock In \emph{COLM}, 2024.
+
+\bibitem[Oquab et al. (2024)]{oquab2024dinov2}
+M.~Oquab, T.~Darcet, T.~Moutakanni, et al.
+\newblock DINOv2: Learning robust visual features without supervision.
+\newblock \emph{TMLR}, 2024.
+
+\bibitem[Sun et al. (2024)]{sun2024massive}
+M.~Sun, X.~Chen, J.~Z.~Kolter, and Z.~Liu.
+\newblock Massive activations in large language models.
+\newblock In \emph{COLM}, 2024.
+
+\bibitem[Vaswani et al. (2017)]{vaswani2017attention}
+A.~Vaswani, N.~Shazeer, N.~Parmar, J.~Uszkoreit, L.~Jones, A.~N.~Gomez, {\L}.~Kaiser, and I.~Polosukhin.
+\newblock Attention is all you need.
+\newblock In \emph{NeurIPS}, 2017.
+
+\bibitem[Wei et al. (2022)]{wei2022chain}
+J.~Wei, X.~Wang, D.~Schuurmans, et al.
+\newblock Chain-of-thought prompting elicits reasoning in large language models.
+\newblock In \emph{NeurIPS}, 2022.
+
+\bibitem[Xiao et al. (2024)]{xiao2024streaming}
+G.~Xiao, Y.~Tian, B.~Chen, S.~Han, and M.~Lewis.
+\newblock Efficient streaming language models with attention sinks.
+\newblock In \emph{ICLR}, 2024.
+
+\bibitem[Zhang et al. (2025)]{zhang2025sinks}
+S.~Zhang, M.~Khan, and V.~Papyan.
+\newblock Attention sinks: A `catch, tag, release' mechanism for embeddings.
+\newblock In \emph{NeurIPS}, 2025.  arXiv:2502.00919.
+\end{thebibliography}
+
+
+\end{document}

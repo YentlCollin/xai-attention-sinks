@@ -1,0 +1,18 @@
+{
+  "gpt2": {
+    "mean_sinks": 1.119212962962963,
+    "median_sinks": 1.0,
+    "mean_var_expl": 0.5442657470703125,
+    "median_var_expl": 0.5486115217208862,
+    "n_layers": 12,
+    "n_heads": 12
+  },
+  "distilgpt2": {
+    "mean_sinks": 1.1388888888888888,
+    "median_sinks": 1.0,
+    "mean_var_expl": 0.36925193667411804,
+    "median_var_expl": 0.3327985405921936,
+    "n_layers": 6,
+    "n_heads": 12
+  }
+}

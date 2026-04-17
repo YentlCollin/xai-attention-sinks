@@ -1,0 +1,55 @@
+`torch_dtype` is deprecated! Use `dtype` instead!
+
+==> Experiment 1: toy theoretical model (Section 7).
+epoch   0  loss=3.5262  eval R^2=0.2845  s_tag=9.72  s_num=-0.32
+epoch   6  loss=0.7459  eval R^2=0.4587  s_tag=9.56  s_num=-0.29
+epoch  12  loss=0.7442  eval R^2=0.4194  s_tag=9.39  s_num=-0.29
+epoch  18  loss=0.7467  eval R^2=0.4466  s_tag=9.25  s_num=-0.29
+epoch  24  loss=0.6908  eval R^2=0.4678  s_tag=9.14  s_num=-0.29
+epoch  30  loss=0.7134  eval R^2=0.4376  s_tag=9.10  s_num=-0.29
+epoch  36  loss=0.6961  eval R^2=0.4742  s_tag=9.03  s_num=-0.29
+epoch  42  loss=0.7105  eval R^2=0.4711  s_tag=8.98  s_num=-0.28
+epoch  48  loss=0.7088  eval R^2=0.4759  s_tag=8.96  s_num=-0.28
+epoch  54  loss=0.7152  eval R^2=0.4766  s_tag=8.95  s_num=-0.28
+epoch  59  loss=0.6909  eval R^2=0.4770  s_tag=8.95  s_num=-0.28
+    toy model R^2: 0.47698993507242626
+
+==> Experiment 2: quantifying CTR on LLMs.
+
+[gpt2]  loading...
+Loading weights:   0%|          | 0/148 [00:00<?, ?it/s]Loading weights: 100%|██████████| 148/148 [00:00<00:00, 9922.90it/s]
+    layers=12  heads=12  head_dim=64
+    saved -> /Users/yentlcollin/Documents/Yentl_2025_2026/new/lastshittymva/xai_final_project/results/gpt2_metrics.npz
+    mean sinks/head = 1.119   mean var-expl = 0.544
+
+[distilgpt2]  loading...
+Loading weights:   0%|          | 0/76 [00:00<?, ?it/s]Loading weights: 100%|██████████| 76/76 [00:00<00:00, 11274.21it/s]
+/Users/yentlcollin/Documents/Yentl_2025_2026/new/lastshittymva/xai_final_project/code/visualize.py:292: UserWarning: Setting the 'color' property will override the edgecolor or facecolor properties.
+  ax.add_patch(patches.Rectangle((x, 0), w, 1.0, color=c,
+/Users/yentlcollin/Documents/Yentl_2025_2026/new/lastshittymva/xai_final_project/code/visualize.py:292: UserWarning: Setting the 'color' property will override the edgecolor or facecolor properties.
+  ax.add_patch(patches.Rectangle((x, 0), w, 1.0, color=c,
+    layers=6  heads=12  head_dim=64
+    saved -> /Users/yentlcollin/Documents/Yentl_2025_2026/new/lastshittymva/xai_final_project/results/distilgpt2_metrics.npz
+    mean sinks/head = 1.139   mean var-expl = 0.369
+    LLM stats: {'gpt2': {'mean_sinks': 1.119212962962963, 'median_sinks': 1.0, 'mean_var_expl': 0.5442657470703125, 'median_var_expl': 0.5486115217208862, 'n_layers': 12, 'n_heads': 12}, 'distilgpt2': {'mean_sinks': 1.1388888888888888, 'median_sinks': 1.0, 'mean_var_expl': 0.36925193667411804, 'median_var_expl': 0.3327985405921936, 'n_layers': 6, 'n_heads': 12}}
+
+==> Experiment 3: mass-mean probes on cities.
+Loading weights:   0%|          | 0/148 [00:00<?, ?it/s]Loading weights: 100%|██████████| 148/148 [00:00<00:00, 17092.27it/s]
+    top-3 tag probes:
+       layer   3  head  1   tag=0.635   no_tag=0.655   full=0.665
+       layer   6  head  0   tag=0.635   no_tag=0.670   full=0.660
+       layer   4  head  7   tag=0.630   no_tag=0.665   full=0.655
+
+==> Experiment 4: threshold sweep.
+
+==> Experiment 5: sink-token taxonomy.
+    Taxonomy (top sink tokens):
+      gpt2: '.'(66), 'The'(48), 'Ġthe'(15), 'Ġon'(14), 'In'(12), 'Large'(12), 'Let'(12), 'John'(12)
+      distilgpt2: '.'(39), 'The'(24), 'Ġthe'(8), 'In'(6), 'Large'(6), 'Let'(6), 'John'(6), 'Once'(6)
+
+==> Experiment 6: ViT cross-modality extension.
+    built 80 CIFAR-10 images, binarised labels
+    ViT forward+analysis done in 7.5s
+    vit mean sinks = 0.438   mean var expl = 0.152
+
+[done in 2.21 minutes]
